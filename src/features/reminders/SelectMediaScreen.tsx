@@ -32,7 +32,6 @@ import {
   Chip,
   ChipRow,
   IconButton,
-  MediaTile,
   Screen,
   Stack,
   TextField,
@@ -40,12 +39,11 @@ import {
   useResponsive,
 } from '../../design-system';
 import {useImportMedia, useMediaList} from '../../hooks';
-import {formatEnglishUnit, useTranslation, type TranslationKey} from '../../localization';
-import {thumbnailImageSource} from '../../native-client/mediaTokens';
+import {useTranslation, type TranslationKey} from '../../localization';
 import type {MediaKind, MediaQuery, MediaSummary} from '../../native-client/types';
-import {formatDurationAccessible, formatDurationCompact} from '../../utils';
 import {ImportPrompts} from '../library/ImportProgress';
 import {LibraryGridBody} from '../library/LibraryGridBody';
+import {LibraryTile} from '../library/LibraryTile';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'SelectMedia'>;
 
@@ -55,13 +53,6 @@ const KIND_FILTERS: readonly {value: MediaKind; labelKey: TranslationKey}[] = [
   {value: 'image', labelKey: 'library.filter.images'},
   {value: 'text', labelKey: 'library.filter.text'},
 ];
-
-const KIND_LABEL_KEY: Record<MediaKind, TranslationKey> = {
-  video: 'library.kind.video',
-  audio: 'library.kind.audio',
-  image: 'library.kind.image',
-  text: 'library.kind.text',
-};
 
 /** Matches `LibraryScreen`'s gallery exactly — same gutter, same column bump. */
 const GALLERY_GAP = 3;
@@ -127,32 +118,18 @@ export function SelectMediaScreen({navigation, route}: Props) {
   );
 
   const renderCard = useCallback(
-    (item: MediaSummary) => {
-      const spoken = [
-        t(KIND_LABEL_KEY[item.kind]),
-        item.title,
-        item.durationMs ? formatDurationAccessible(item.durationMs, formatEnglishUnit) : null,
-        item.integrity === 'missing' ? t('library.integrity.missing') : null,
-      ]
-        .filter(Boolean)
-        .join('. ');
-      return (
-        <MediaTile
-          title={item.title}
-          kind={item.kind}
-          thumbnailUri={thumbnailImageSource(item.thumbnailToken)?.uri}
-          durationLabel={item.durationMs ? formatDurationCompact(item.durationMs) : undefined}
-          isMissing={item.integrity === 'missing'}
-          // The already-attached item reads as checked, so returning here to
-          // swap media shows which one is currently in use.
-          selectionMode={item.id === selectedMediaId}
-          selected={item.id === selectedMediaId}
-          onPress={() => setPreviewItem(item)}
-          accessibilityLabel={spoken}
-        />
-      );
-    },
-    [selectedMediaId, t],
+    (item: MediaSummary) => (
+      <LibraryTile
+        item={item}
+        // The already-attached item reads as checked, so returning here to
+        // swap media shows which one is currently in use.
+        selectionMode={item.id === selectedMediaId}
+        selected={item.id === selectedMediaId}
+        showReminderCount={false}
+        onPress={setPreviewItem}
+      />
+    ),
+    [selectedMediaId],
   );
 
   return (

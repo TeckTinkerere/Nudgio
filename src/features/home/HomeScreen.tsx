@@ -38,6 +38,7 @@ import type {ListRenderItem} from 'react-native';
 
 import {CapabilityBanner} from './CapabilityBanner';
 import {statusKindFor, statusLabelKeyFor} from './capabilityStatus';
+import {HomeReminderRow} from './HomeReminderRow';
 import {NextMomentCard} from './NextMomentCard';
 import {PausedBanner} from './PauseAll';
 import type {RootStackParamList} from '../../app/navigation/types';
@@ -54,7 +55,6 @@ import {
   Screen,
   Stack,
   StatusPill,
-  SwipeableRow,
   Text,
   useFloatingAppBar,
   VirtualizedList,
@@ -67,8 +67,8 @@ import {
   useStartupSnapshot,
 } from '../../hooks';
 import {dateTimeFormat, formatLocalTime, useTranslation} from '../../localization';
-import type {ReminderSummary} from '../../native-client/types';
-import {ReminderRow} from '../reminders/ReminderRow';
+import type {ReminderSummary, UUID} from '../../native-client/types';
+import {describeStatus} from '../reminders/ReminderRow';
 import {reminderStatus, relativeDayOf, sortByStatus} from '../reminders/reminderStatus';
 import {useDeleteReminder} from '../reminders/useDeleteReminder';
 import {useSetReminderEnabled} from '../reminders/useSetReminderEnabled';
@@ -172,6 +172,16 @@ export function HomeScreen() {
     ];
   }, [ordered, next, t]);
 
+  const openReminder = useCallback(
+    (reminderId: UUID) => navigation.navigate(rootRoutes.reminderDetail, {reminderId}),
+    [navigation],
+  );
+  const {mutate: mutateEnabled} = setEnabled;
+  const toggleReminder = useCallback(
+    (id: UUID, enabled: boolean) => mutateEnabled({id, enabled}),
+    [mutateEnabled],
+  );
+
   const renderRow: ListRenderItem<Row> = useCallback(
     ({item}) => {
       if (item.type === 'heading') {
@@ -181,28 +191,19 @@ export function HomeScreen() {
           </Text>
         );
       }
+      const status = reminderStatus(item.reminder, now);
       return (
-        <SwipeableRow
-          actionLabel={t('reminders.list.deleteAction', {label: item.reminder.label})}
-          actionIcon="delete"
-          onAction={() => setPendingDelete(item.reminder)}>
-          <View style={styles.reminderRow}>
-            <ReminderRow
-              reminder={item.reminder}
-              now={now}
-              use24Hour={use24Hour}
-              onOpen={() =>
-                navigation.navigate(rootRoutes.reminderDetail, {
-                  reminderId: item.reminder.id,
-                })
-              }
-              onToggle={enabled => setEnabled.mutate({id: item.reminder.id, enabled})}
-            />
-          </View>
-        </SwipeableRow>
+        <HomeReminderRow
+          reminder={item.reminder}
+          statusKind={status.kind}
+          statusText={describeStatus(status, now, use24Hour, t)}
+          onOpen={openReminder}
+          onToggle={toggleReminder}
+          onDelete={setPendingDelete}
+        />
       );
     },
-    [navigation, now, setEnabled, t, use24Hour],
+    [now, openReminder, t, toggleReminder, use24Hour],
   );
 
   if (startup.isPending || reminders.isPending) {
@@ -381,7 +382,6 @@ const FAB_RESERVE = 96;
 
 const styles = StyleSheet.create({
   flexFill: {flex: 1},
-  reminderRow: {marginBottom: spacing.xs},
   heading: {paddingTop: spacing.md, paddingBottom: spacing.xs},
   fabReserve: {height: FAB_RESERVE},
 });

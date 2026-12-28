@@ -3733,3 +3733,21 @@ over, because Android fixes a channel's settings when it is created.
 `AlarmContinuityInstrumentedTest` (emulator or device; CI does not run it).
 
 **Scope:** no schema, archive, permission, component or dependency change.
+
+## DL-122 — One tap re-renders one list item
+
+Every tap in the two main lists re-rendered every loaded item: the grid and
+Home rows were not memoized and received new inline callbacks each time.
+
+- `LibraryTile` (Library and the media picker) and `HomeReminderRow` are
+  memoized. Their callbacks take the item, so they stay stable.
+- Home rows receive their status as text instead of `now`, so refreshing
+  `now` on focus only re-renders rows whose wording changed.
+
+**Measured** as component renders in Jest, not as time on a phone. Selecting
+one of 30 library items: 30 tile renders before, 1 after. Switching one Home
+reminder (9 rows plus the "Next" card): 10 before, 2 after.
+
+**Tests:** `listRerenders.test.tsx`, which fails if a prop stops being stable.
+
+**Scope:** no visual, behaviour, native, permission or dependency change.

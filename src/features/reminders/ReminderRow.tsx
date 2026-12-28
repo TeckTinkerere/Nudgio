@@ -8,7 +8,7 @@
 import {Image, StyleSheet, View} from 'react-native';
 
 import {actionTargetOf, ACTION_TARGET_ICON} from './reminderActions';
-import {reminderStatus, relativeDayOf, type ReminderStatus} from './reminderStatus';
+import {relativeDayOf, type ReminderStatus} from './reminderStatus';
 import {
   AnimatedPressable,
   Card,
@@ -29,8 +29,9 @@ const THUMB = 64;
 
 export interface ReminderRowProps {
   readonly reminder: ReminderSummary;
-  readonly now: Date;
-  readonly use24Hour: boolean | null;
+  readonly statusKind: ReminderStatus['kind'];
+  /** Already worded by [describeStatus]; a string, so an unchanged row can skip rendering. */
+  readonly statusText: string;
   readonly onOpen: () => void;
   readonly onToggle: (enabled: boolean) => void;
 }
@@ -51,13 +52,11 @@ const STATUS_TONE: Record<ReminderStatus['kind'], 'primary' | 'variant' | 'error
   unscheduled: 'variant',
 };
 
-export function ReminderRow({reminder, now, use24Hour, onOpen, onToggle}: ReminderRowProps) {
+export function ReminderRow({reminder, statusKind, statusText, onOpen, onToggle}: ReminderRowProps) {
   const t = useTranslation();
   const theme = useTheme();
   const thumbnail = thumbnailImageSource(reminder.thumbnailToken);
-  const status = reminderStatus(reminder, now);
-  const statusText = describeStatus(status, now, use24Hour, t);
-  const muted = status.kind === 'paused' || status.kind === 'done';
+  const muted = statusKind === 'paused' || statusKind === 'done';
 
   const styles = StyleSheet.create({
     thumb: {
@@ -83,7 +82,7 @@ export function ReminderRow({reminder, now, use24Hour, onOpen, onToggle}: Remind
           onPress={onOpen}>
           <Stack direction="row" align="center" gap="sm">
             <View style={styles.thumb}>
-              {status.kind === 'mediaMissing' ? (
+              {statusKind === 'mediaMissing' ? (
                 // The cached WebP outlives the asset it depicts, so without
                 // this a reminder whose video is gone still showed a
                 // perfectly healthy picture of it.
@@ -99,7 +98,7 @@ export function ReminderRow({reminder, now, use24Hour, onOpen, onToggle}: Remind
               <Text variant="titleMedium" numberOfLines={2} tone={muted ? 'variant' : 'default'}>
                 {reminder.label}
               </Text>
-              <Text variant="bodyMedium" tone={STATUS_TONE[status.kind]} numberOfLines={1}>
+              <Text variant="bodyMedium" tone={STATUS_TONE[statusKind]} numberOfLines={1}>
                 {statusText}
               </Text>
               <Stack direction="row" align="center" gap="xxs">
@@ -114,7 +113,7 @@ export function ReminderRow({reminder, now, use24Hour, onOpen, onToggle}: Remind
             </Stack>
           </Stack>
         </AnimatedPressable>
-        {status.kind === 'done' || status.kind === 'mediaMissing' ? null : (
+        {statusKind === 'done' || statusKind === 'mediaMissing' ? null : (
           <Toggle
             value={reminder.enabledIntent}
             onValueChange={onToggle}
