@@ -3683,3 +3683,53 @@ description of the bridge; any bridge change lands there first.
 
 **Scope:** docs, `.fvmrc` and `.gitignore` only. No app, schema, permission or
 dependency change.
+
+## DL-121 — Launch blockers: alarms that stop for good, Silence, formatter cost
+
+**Date:** 2026-12-28
+**Context:** A pre-launch audit of the published v2.3.4 APK on an Android 16
+emulator found that a repeating reminder could stop firing permanently, that
+Silence left a second alarm sound playing, and that list rows rebuilt their
+date formatters on every render.
+
+**Decision.**
+- **The next alarm no longer waits for the current one.**
+  The scheduler counted a `claimed` (ringing or unanswered) occurrence as
+  "already scheduled". Gentle has no service and no timeout, and a process
+  death mid-ring leaves any profile `claimed`, so nothing was armed afterwards.
+  Only a `pending` base occurrence now counts, so the next one is created at
+  dispatch. A one-time reminder is still not archived while it is ringing,
+  snoozed or waiting to retry, because an archived reminder's snooze never
+  rings. After the clock moves back, an instant that already rang is skipped
+  and the search continues (AND-014) instead of ending with no alarm.
+- **"Next" in the UI** is the soonest `pending` occurrence; a ringing one is
+  shown only when nothing else is waiting. "Undo skip" removes only the base
+  occurrence, never a pending snooze.
+- **Abandoned alarms.** Sessions from before the last boot are marked missed at
+  once instead of after 15 minutes. A session whose notification is still in
+  the shade is left alone, because its buttons still work.
+- **Re-arm on open.** `MainActivity.onStart` reconciles. One idempotent pass per
+  open; no timer, service or new component.
+- **One scheduler lock per process.** The mutex was per instance, and every
+  caller builds its own coordinator.
+- **One alarm sound.** `reminders_alarm_v3` is silent and has no vibration;
+  `AlarmRingingService` makes both, so Silence stops both. `reminders_alarm_v2`
+  stays, renamed "backup alarm sound", for a refused foreground service, the
+  pre-unlock alert and previews. Someone who had switched v2 off gets v3
+  switched off too.
+- **Formatters.** `src/localization/intlCache.ts` shares `Intl` date formatters
+  and the collator. Measured in the v2.3.4 Hermes runtime, 200 rows: 46-122 ms
+  before, 0.9-2.1 ms reused; sorting 200 names 21-46 ms before, 1.3-3.7 ms.
+  The cache is dropped on return to the foreground and when the UTC offset
+  changes, so a time-zone or language change is still picked up.
+
+**Behaviour to know about.** During a phone call the alarm now only vibrates
+briefly and shows its notification; before, the channel's tone also played.
+Custom sound or vibration choices made on the old alarm channel do not carry
+over, because Android fixes a channel's settings when it is created.
+
+**Requirements:** AND-005, AND-008, AND-010, AND-014, AND-018, ADR-005, ADR-007.
+**Tests:** `NextOccurrencePlannerTest` (JVM), `intlCache.test.ts` (Jest),
+`AlarmContinuityInstrumentedTest` (emulator or device; CI does not run it).
+
+**Scope:** no schema, archive, permission, component or dependency change.

@@ -91,7 +91,7 @@ class AlarmRingingService : Service() {
                 val sessionId = intent.getStringExtra(AlarmIds.EXTRA_SESSION_ID)
                 if (sessionId != null) enqueueOrPromote(sessionId) else stopIfNothingRinging()
             }
-            AlarmIds.ACTION_SILENCE -> silenceCurrent()
+            AlarmIds.ACTION_SILENCE -> silence(intent.getStringExtra(AlarmIds.EXTRA_SESSION_ID))
             AlarmIds.ACTION_STOP_SESSION -> {
                 val sessionId = intent.getStringExtra(AlarmIds.EXTRA_SESSION_ID)
                 if (sessionId != null) stopSession(sessionId)
@@ -190,7 +190,9 @@ class AlarmRingingService : Service() {
                 )
             }.onFailure { error ->
                 NativeLogger.error("alarmRinging.startForegroundFailed", mapOf("sessionId" to sessionId), cause = error)
-                stopCurrentAndAdvance()
+                // Posted before the service stops, which cancels this scope.
+                repostNotification(sessionId, soundFallback = true)
+                if (currentSessionId == sessionId) stopCurrentAndAdvance()
                 return@launch
             }
 
@@ -272,6 +274,38 @@ class AlarmRingingService : Service() {
             // promoted — just drop it from the queue.
             queue.remove(sessionId)
         }
+    }
+
+    private fun silence(sessionId: String?) {
+        if (currentSessionId != null || sessionId == null) {
+            silenceCurrent()
+            stopIfNothingRinging()
+            return
+        }
+        // This service never got to ring, so the sound is the fallback
+        // notification's. Moving it to the silent channel stops that sound
+        // and keeps the buttons.
+        serviceScope.launch {
+            repostNotification(sessionId, soundFallback = false)
+            stopIfNothingRinging()
+        }
+    }
+
+    private suspend fun repostNotification(sessionId: String, soundFallback: Boolean) {
+        val session = database.activeAlarmSessionDao().getById(sessionId)
+        if (session?.state != ActiveAlarmSessionEntity.STATE_ALERTING) return
+        val reminder = database.reminderDao().getById(session.reminderId) ?: return
+        notificationCoordinator.postDueNotification(
+            sessionId = sessionId,
+            occurrenceId = session.occurrenceId,
+            reminderLabel = reminder.label,
+            mediaTitle = AlarmNotificationText.resolveBody(database, reminder),
+            nonce = session.actionNonce,
+            useAlarmChannel = true,
+            ongoing = true,
+            playLabel = AlarmNotificationText.acceptLabel(this, database, reminder),
+            soundFallback = soundFallback,
+        )
     }
 
     private fun silenceCurrent() {
@@ -511,16 +545,19 @@ class AlarmRingingService : Service() {
          * explanation.
          *
          * Caught and logged instead, because the notification is still posted
-         * and its channel now carries an alarm-stream sound of its own (see
+         * and the caller re-posts it on the fallback channel, which has an
+         * alarm-stream sound of its own (see
          * `NotificationCoordinator.ensureChannels`), so a refused service
          * degrades to "rings once via the notification" rather than "silent".
+         *
+         * @return false when the platform refused the start.
          */
-        fun ring(context: Context, sessionId: String) {
+        fun ring(context: Context, sessionId: String): Boolean {
             val intent = Intent(context, AlarmRingingService::class.java).apply {
                 action = AlarmIds.ACTION_RING
                 putExtra(AlarmIds.EXTRA_SESSION_ID, sessionId)
             }
-            runCatching { ContextCompat.startForegroundService(context, intent) }
+            return runCatching { ContextCompat.startForegroundService(context, intent) }
                 .onFailure { error ->
                     NativeLogger.error(
                         "alarmRinging.startRefused",
@@ -528,6 +565,7 @@ class AlarmRingingService : Service() {
                         cause = error,
                     )
                 }
+                .isSuccess
         }
 
         /** [AlarmActionReceiver]/`MediaReminderModule`'s entry point once [AlarmActionProcessor] resolves a session — MR-06: "stop within one second." */

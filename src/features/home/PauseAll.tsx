@@ -16,7 +16,7 @@ import {useToast} from '../../app/toast/ToastProvider';
 import {queryKeys, unwrapResult} from '../../core/state';
 import {Banner, ListRow, Sheet, Stack, Text} from '../../design-system';
 import {useAppMutation, useAppQueryClient, usePreferences} from '../../hooks';
-import {useTranslation} from '../../localization';
+import {dateTimeFormat, useTranslation} from '../../localization';
 import type {Instant, PreferencesSnapshot} from '../../native-client/types';
 
 /** Mirrors native `PreferencesRepository.INDEFINITE_PAUSE`: "until I resume". */
@@ -90,7 +90,7 @@ export const describePauseEnd = (end: Date, t: ReturnType<typeof useTranslation>
   if (isIndefinite(end)) {
     return t('pause.untilResumed');
   }
-  const when = new Intl.DateTimeFormat(undefined, {
+  const when = dateTimeFormat(undefined, {
     weekday: 'short',
     day: 'numeric',
     month: 'short',

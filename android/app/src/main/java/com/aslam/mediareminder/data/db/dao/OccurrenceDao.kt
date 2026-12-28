@@ -14,35 +14,54 @@ interface OccurrenceDao {
     @Query("SELECT * FROM occurrences WHERE reminder_id = :reminderId AND occurrence_key = :occurrenceKey")
     suspend fun getByReminderAndKey(reminderId: String, occurrenceKey: String): OccurrenceEntity?
 
+    /**
+     * What the UI calls "next": the soonest `pending` row, or the one ringing
+     * now when nothing else is waiting. `pending` sorts first because the next
+     * base occurrence exists while the current one is still alerting
+     * (DL-121); an unanswered alarm must not keep showing as "next".
+     */
     @Query(
-        "SELECT * FROM occurrences WHERE reminder_id = :reminderId AND state IN ('pending', 'claimed') ORDER BY scheduled_at ASC LIMIT 1",
+        "SELECT * FROM occurrences WHERE reminder_id = :reminderId AND state IN ('pending', 'claimed') " +
+            "ORDER BY state = 'claimed', scheduled_at ASC LIMIT 1",
     )
     suspend fun getPendingForReminder(reminderId: String): OccurrenceEntity?
 
     /**
-     * Batched variant of [getPendingForReminder] for callers iterating many
-     * reminders at once (e.g.
-     * [com.aslam.mediareminder.alarm.SchedulerCoordinator]) — one query
-     * instead of N. Callers only need the *set* of reminder IDs that already
-     * have a pending/claimed occurrence, not the row contents, so this
-     * returns just the distinct `reminder_id` values.
+     * Reminders whose next *scheduled* occurrence already exists, so
+     * [com.aslam.mediareminder.alarm.SchedulerCoordinator] has nothing to
+     * compute for them.
+     *
+     * `pending` base rows only (DL-121). Counting `claimed` here made every
+     * future alarm depend on the current one being answered: one ignored
+     * Gentle notification, or a process death mid-ring, and the reminder never
+     * fired again.
+     */
+    @Query(
+        "SELECT DISTINCT reminder_id FROM occurrences WHERE reminder_id IN (:reminderIds) AND state = 'pending' AND kind = 'base'",
+    )
+    suspend fun getReminderIdsWithPendingBase(reminderIds: List<String>): List<String>
+
+    /**
+     * Reminders with anything still ringing or waiting, snoozes and retries
+     * included. A one-time reminder in this set must not be archived yet:
+     * [getEarliestEligible] ignores archived reminders, so its snooze would
+     * never ring.
      */
     @Query(
         "SELECT DISTINCT reminder_id FROM occurrences WHERE reminder_id IN (:reminderIds) AND state IN ('pending', 'claimed')",
     )
-    suspend fun getReminderIdsWithPendingOccurrence(reminderIds: List<String>): List<String>
+    suspend fun getReminderIdsWithLiveOccurrence(reminderIds: List<String>): List<String>
 
     /**
      * Batched variant of [getPendingForReminder] for callers listing many
      * reminders at once (e.g. `ReminderMutationService.list`) — one query
-     * instead of N. Safe to key the result by `reminder_id` with no
-     * secondary ordering: [ensurePendingOccurrencesExist]-style scheduling
-     * never leaves more than one `pending`/`claimed` occurrence per reminder
-     * at a time, so this is at most one row per ID, same as the
-     * single-reminder query.
+     * instead of N. A reminder can have several rows (one ringing, a snooze,
+     * the next base occurrence), so callers take the *first* per reminder; the
+     * order matches the single-reminder query.
      */
     @Query(
-        "SELECT * FROM occurrences WHERE reminder_id IN (:reminderIds) AND state IN ('pending', 'claimed')",
+        "SELECT * FROM occurrences WHERE reminder_id IN (:reminderIds) AND state IN ('pending', 'claimed') " +
+            "ORDER BY state = 'claimed', scheduled_at ASC",
     )
     suspend fun getPendingForReminders(reminderIds: List<String>): List<OccurrenceEntity>
 
@@ -82,13 +101,9 @@ interface OccurrenceDao {
      * `startForegroundService` was refused before anything could accept,
      * snooze or dismiss it.
      *
-     * These are poison: `getReminderIdsWithPendingOccurrence` counts
-     * `claimed`, so the reminder is skipped when new occurrences are
-     * computed, while `getEarliestEligible` only looks at `pending`, so it
-     * is never scheduled either. Left alone, that reminder goes silent
-     * permanently and even editing its time cannot revive it
-     * (`deleteUnclaimedPendingForReminder` deliberately spares `claimed`
-     * rows so it can never cancel a genuinely ringing alarm).
+     * They no longer block the next alarm (DL-121), but the user should still
+     * see them as missed, and a one-time reminder stays un-archived until its
+     * last occurrence resolves.
      * [com.aslam.mediareminder.alarm.SchedulerCoordinator] sweeps them on
      * every reconcile.
      */
@@ -138,6 +153,10 @@ interface OccurrenceDao {
      */
     @Query("DELETE FROM occurrences WHERE reminder_id = :reminderId AND state = 'pending'")
     suspend fun deleteUnclaimedPendingForReminder(reminderId: String): Int
+
+    /** Undoing "Skip next" recomputes the base occurrence only; a snooze the user asked for stays. */
+    @Query("DELETE FROM occurrences WHERE reminder_id = :reminderId AND state = 'pending' AND kind = 'base'")
+    suspend fun deletePendingBaseForReminder(reminderId: String): Int
 
     /**
      * MR-06 "Time and timezone changes": "invalidates derived occurrences

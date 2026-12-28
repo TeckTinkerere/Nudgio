@@ -168,7 +168,8 @@ class AlarmDispatchReceiver : BroadcastReceiver() {
                 ),
             )
 
-            notificationCoordinator.postDueNotification(
+            val playLabel = AlarmNotificationText.acceptLabel(context, database, reminder)
+            fun postDue(soundFallback: Boolean) = notificationCoordinator.postDueNotification(
                 sessionId = sessionId,
                 occurrenceId = occurrenceId,
                 reminderLabel = reminder.label,
@@ -177,15 +178,18 @@ class AlarmDispatchReceiver : BroadcastReceiver() {
                 useAlarmChannel = useAlarmChannel,
                 ongoing = useAlarmChannel,
                 useFullScreenIntent = decision.useFullScreenIntent,
-                playLabel = AlarmNotificationText.acceptLabel(context, database, reminder),
+                playLabel = playLabel,
+                soundFallback = soundFallback,
             )
+            postDue(soundFallback = false)
 
             // Step 5 (the rest of it): start continuous ringing for a
             // profile that wants it. `AlarmRingingService` itself decides
             // whether to ring immediately or queue behind an already-
             // alerting session (multiple simultaneous reminders).
-            if (useAlarmChannel) {
-                AlarmRingingService.ring(context, sessionId)
+            if (useAlarmChannel && !AlarmRingingService.ring(context, sessionId)) {
+                // No service, no sound: the notification has to ring instead.
+                postDue(soundFallback = true)
             }
             if (decision.allowInAppForegroundEvent) {
                 ReminderEventEmitter.emitReminderDueWhileForeground(

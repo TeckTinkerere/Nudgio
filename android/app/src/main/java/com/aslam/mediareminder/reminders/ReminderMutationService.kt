@@ -81,7 +81,9 @@ class ReminderMutationService(
         // Batched instead of two per-reminder queries in a loop — this used
         // to be a 2N+1-query list endpoint for N reminders (docs/decision-log.md).
         val rulesByReminderId = database.scheduleRuleDao().getByReminderIds(reminderIds).associateBy { it.reminderId }
-        val nextOccurrenceByReminderId = database.occurrenceDao().getPendingForReminders(reminderIds).associateBy { it.reminderId }
+        val nextOccurrenceByReminderId = database.occurrenceDao().getPendingForReminders(reminderIds)
+            .groupBy { it.reminderId }
+            .mapValues { (_, rows) -> rows.first() }
         val mediaByMediaId = database.mediaDao().getByIds(reminders.mapNotNull { it.mediaId }.distinct()).associateBy { it.id }
         val skippedByReminderId = database.occurrenceDao().getFutureSkipped(reminderIds, Instant.now().toEpochMilli())
             .groupBy { it.reminderId }
@@ -318,7 +320,7 @@ class ReminderMutationService(
         } else {
             database.withTransaction {
                 occurrenceDao.deleteFutureSkippedForReminder(id, now)
-                occurrenceDao.deleteUnclaimedPendingForReminder(id)
+                occurrenceDao.deletePendingBaseForReminder(id)
             }
             scheduler.reconcile("reminder_unskipped")
         }

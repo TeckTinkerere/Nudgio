@@ -6,7 +6,7 @@
  */
 import {Button, Card, RadioCard, Stack, StatusPill, Text} from '../../design-system';
 import type {IconName} from '../../design-system';
-import {useTranslation, type TranslationKey} from '../../localization';
+import {dateTimeFormat, useTranslation, type TranslationKey} from '../../localization';
 import type {BackupInspection, ConflictSummary, ImportMode} from '../../native-client/types';
 import {formatBytes} from '../../utils';
 
@@ -76,7 +76,7 @@ export function ImportPreview({inspection, mode, onModeChange, onCommit}: Import
         <Stack gap="xs">
           <SummaryRow
             label={t('backup.import.previewCreatedAt')}
-            value={new Intl.DateTimeFormat(undefined, {dateStyle: 'medium'}).format(
+            value={dateTimeFormat(undefined, {dateStyle: 'medium'}).format(
               new Date(inspection.createdAt),
             )}
           />

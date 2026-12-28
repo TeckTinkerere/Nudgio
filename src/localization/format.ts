@@ -16,6 +16,7 @@
  * A full ICU MessageFormat parser is more than v1's string set needs and is
  * deferred until a plural-heavy string actually requires it.
  */
+import {dateTimeFormat} from './intlCache';
 import type {TranslateOptions} from './types';
 
 const PLACEHOLDER = /\{(\w+)\}/g;
@@ -78,7 +79,7 @@ export const formatStorageSize = (bytes: string | number): string => {
 
 /** Locale-formatted date, honoring the MR-13 "avoid assuming first day of week" rule via `Intl`. */
 export const formatLocalDate = (date: Date, languageTag: string | null): string =>
-  new Intl.DateTimeFormat(languageTag ?? undefined, {
+  dateTimeFormat(languageTag, {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
@@ -89,7 +90,7 @@ export const formatLocalDate = (date: Date, languageTag: string | null): string 
  * `Intl` already does when `hour12` is omitted.
  */
 export const formatLocalTime = (date: Date, use24Hour: boolean | null): string =>
-  new Intl.DateTimeFormat(undefined, {
+  dateTimeFormat(undefined, {
     hour: 'numeric',
     minute: '2-digit',
     hour12: use24Hour === null ? undefined : !use24Hour,

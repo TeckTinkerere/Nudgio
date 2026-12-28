@@ -19,7 +19,7 @@ import {
   useTheme,
   type IconName,
 } from '../../design-system';
-import {useTranslation} from '../../localization';
+import {dateTimeFormat, useTranslation} from '../../localization';
 import {thumbnailImageSource} from '../../native-client/mediaTokens';
 import type {MediaKind, ReminderSummary} from '../../native-client/types';
 
@@ -142,7 +142,7 @@ export const describeStatus = (
     case 'unscheduled':
       return t('reminders.status.unscheduled');
     case 'next': {
-      const time = new Intl.DateTimeFormat(undefined, {
+      const time = dateTimeFormat(undefined, {
         hour: 'numeric',
         minute: '2-digit',
         ...(use24Hour === null ? {} : {hour12: !use24Hour}),
@@ -154,12 +154,12 @@ export const describeStatus = (
           return t('today.nextReminder.tomorrowAt', {time});
         case 'thisWeek':
           return t('today.nextReminder.weekdayAt', {
-            weekday: new Intl.DateTimeFormat(undefined, {weekday: 'long'}).format(status.at),
+            weekday: dateTimeFormat(undefined, {weekday: 'long'}).format(status.at),
             time,
           });
         case 'later':
           return t('reminders.status.dateAt', {
-            date: new Intl.DateTimeFormat(undefined, {day: 'numeric', month: 'short'}).format(status.at),
+            date: dateTimeFormat(undefined, {day: 'numeric', month: 'short'}).format(status.at),
             time,
           });
       }

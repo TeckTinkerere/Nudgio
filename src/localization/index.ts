@@ -5,6 +5,7 @@ export {
   formatLocalTime,
   interpolate,
 } from './format';
+export {compareText, dateTimeFormat} from './intlCache';
 export {en} from './resources/en';
 export {TranslationContext} from './TranslationContext';
 export {TranslationProvider} from './TranslationProvider';

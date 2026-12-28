@@ -1,3 +1,5 @@
+import {compareText} from '../../localization/intlCache';
+
 export interface DestinationFolder {
   readonly id: string;
   readonly name: string;
@@ -20,5 +22,5 @@ export function folderDestinations(
       || [...selected].some(id => folders.some(item => item.parentId === id));
     return {...folder, path, disabled};
   }).filter(folder => folder.path.toLocaleLowerCase().includes(needle))
-    .sort((a, b) => a.path.localeCompare(b.path));
+    .sort((a, b) => compareText(a.path, b.path));
 }

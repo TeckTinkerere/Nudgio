@@ -54,7 +54,7 @@ import {
   usePreferences,
   useProfiles,
 } from '../../hooks';
-import {useTranslation, type TranslationKey} from '../../localization';
+import {dateTimeFormat, useTranslation, type TranslationKey} from '../../localization';
 import type {
   Instant,
   LocalDate,
@@ -367,7 +367,7 @@ function ReminderEditorForm({
     const {hour, minute} = to24Hour(time);
     const clock = new Date();
     clock.setHours(hour, minute, 0, 0);
-    const timeLabel = new Intl.DateTimeFormat(undefined, {hour: 'numeric', minute: '2-digit',
+    const timeLabel = dateTimeFormat(undefined, {hour: 'numeric', minute: '2-digit',
       ...(use24HourTime === null ? {} : {hour12: !use24HourTime})}).format(clock);
     const repeat = repeatType === 'custom'
       ? t('reminders.editor.intervalDaysValue', {days: intervalDays}) : t(REPEAT_LABEL_KEY[repeatType]);
