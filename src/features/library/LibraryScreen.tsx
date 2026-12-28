@@ -35,6 +35,7 @@ import {AlbumTile} from './AlbumTile';
 import {ImportProgress, ImportPrompts} from './ImportProgress';
 import {subAlbumsOf, topLevelAlbums, type Album} from './libraryAlbums';
 import {LibraryGridBody} from './LibraryGridBody';
+import {LibraryTile} from './LibraryTile';
 import {MediaDetailContent} from './MediaDetailContent';
 import {useAlbumDetail} from './useAlbumDetail';
 import {useLibraryAlbums} from './useLibraryAlbums';
@@ -56,7 +57,6 @@ import {
   IconButton,
   ListRow,
   LoadingState,
-  MediaTile,
   Screen,
   Sheet,
   Stack,
@@ -67,10 +67,8 @@ import {
   useTheme,
 } from '../../design-system';
 import {importErrorCopy, useImportMedia} from '../../hooks';
-import {formatEnglishUnit, useTranslation, type TranslationKey} from '../../localization';
-import {thumbnailImageSource} from '../../native-client/mediaTokens';
+import {useTranslation, type TranslationKey} from '../../localization';
 import type {MediaKind, MediaQuery, MediaSummary, UUID} from '../../native-client/types';
-import {formatDurationAccessible, formatDurationCompact} from '../../utils';
 
 type Navigation = NativeStackNavigationProp<RootStackParamList>;
 
@@ -108,13 +106,6 @@ const SORTS: readonly {value: NonNullable<MediaQuery['sort']>; labelKey: Transla
   {value: 'mostScheduled', labelKey: 'library.sort.mostScheduled'},
   {value: 'size', labelKey: 'library.sort.fileSize'},
 ];
-
-const KIND_LABEL_KEY: Record<MediaKind, TranslationKey> = {
-  video: 'library.kind.video',
-  audio: 'library.kind.audio',
-  image: 'library.kind.image',
-  text: 'library.kind.text',
-};
 
 export function LibraryScreen() {
   const t = useTranslation();
@@ -298,40 +289,30 @@ export function LibraryScreen() {
     [isTwoPane, navigation],
   );
 
-  const renderCard = useCallback(
+  // Stable, item-taking callbacks: `LibraryTile` is memoized, so only the
+  // tile whose own props changed re-renders (DL-122).
+  const onTilePress = useCallback(
+    (item: MediaSummary) => (selectionMode ? toggleSelected(item.id) : openItem(item)),
+    [openItem, selectionMode, toggleSelected],
+  );
+  const onTileLongPress = useCallback(
     (item: MediaSummary) => {
-      const duration = item.durationMs ? formatDurationCompact(item.durationMs) : undefined;
-      const spoken = [
-        t(KIND_LABEL_KEY[item.kind]),
-        item.title,
-        item.durationMs ? formatDurationAccessible(item.durationMs, formatEnglishUnit) : null,
-        item.activeReminderCount > 0
-          ? `${item.activeReminderCount} active reminder${item.activeReminderCount === 1 ? '' : 's'}`
-          : null,
-        item.integrity === 'missing' ? t('library.integrity.missing') : null,
-      ].filter(Boolean).join('. ');
-      return (
-        <MediaTile
-          title={item.title}
-          kind={item.kind}
-          thumbnailUri={thumbnailImageSource(item.thumbnailToken)?.uri}
-          durationLabel={duration}
-          activeReminderCount={item.activeReminderCount}
-          isMissing={item.integrity === 'missing'}
-          selectionMode={selectionMode}
-          selected={selectedIds.has(item.id)}
-          onPress={() => (selectionMode ? toggleSelected(item.id) : openItem(item))}
-          onLongPress={() => {
-            if (!selectionMode) {
-              enterSelection();
-            }
-            toggleSelected(item.id);
-          }}
-          accessibilityLabel={spoken}
-        />
-      );
+      enterSelection();
+      toggleSelected(item.id);
     },
-    [enterSelection, openItem, selectedIds, selectionMode, t, toggleSelected],
+    [enterSelection, toggleSelected],
+  );
+  const renderCard = useCallback(
+    (item: MediaSummary) => (
+      <LibraryTile
+        item={item}
+        selectionMode={selectionMode}
+        selected={selectedIds.has(item.id)}
+        onPress={onTilePress}
+        onLongPress={onTileLongPress}
+      />
+    ),
+    [onTileLongPress, onTilePress, selectedIds, selectionMode],
   );
 
   // --- Album commands --------------------------------------------------------------
