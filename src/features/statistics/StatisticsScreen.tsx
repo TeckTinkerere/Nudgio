@@ -25,7 +25,7 @@ import {
   useTheme,
 } from '../../design-system';
 import {STATISTICS_RANGE_DAYS, usePreferences, useStatistics} from '../../hooks';
-import {useTranslation} from '../../localization';
+import {dateTimeFormat, useTranslation} from '../../localization';
 import type {DailyOutcomeCount} from '../../native-client/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Statistics'>;
@@ -79,7 +79,7 @@ const weekdayLabel = (isoDate: string, languageTag: string | undefined): string 
   if (!year || !month || !day) {
     return isoDate;
   }
-  return new Intl.DateTimeFormat(languageTag, {weekday: 'short'}).format(
+  return dateTimeFormat(languageTag, {weekday: 'short'}).format(
     new Date(year, month - 1, day, 12),
   );
 };

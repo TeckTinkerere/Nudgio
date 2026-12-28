@@ -10,7 +10,7 @@
  */
 import {EditorSectionHeading} from './EditorSectionHeading';
 import {Chip, Stack, Text, WeekdaySelector} from '../../../design-system';
-import {useTranslation, type TranslationKey} from '../../../localization';
+import {dateTimeFormat, useTranslation, type TranslationKey} from '../../../localization';
 import type {ScheduleRuleDto} from '../../../native-client/types';
 import {NumberStepper} from '../NumberStepper';
 import {TimePicker, type TimeOfDayValue} from '../TimePicker';
@@ -30,7 +30,7 @@ export const REPEAT_LABEL_KEY: Record<RepeatType, TranslationKey> = {
 export const REPEAT_TYPES: readonly RepeatType[] = ['once', 'daily', 'weekdays', 'monthly', 'yearly', 'custom'];
 
 export const monthName = (month: number): string =>
-  new Intl.DateTimeFormat(undefined, {month: 'long'}).format(new Date(2000, month - 1, 1));
+  dateTimeFormat(undefined, {month: 'long'}).format(new Date(2000, month - 1, 1));
 
 export interface ReminderWhenSectionProps {
   readonly time: TimeOfDayValue;

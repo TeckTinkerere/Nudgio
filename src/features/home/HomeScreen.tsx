@@ -66,7 +66,7 @@ import {
   useReminderList,
   useStartupSnapshot,
 } from '../../hooks';
-import {formatLocalTime, useTranslation} from '../../localization';
+import {dateTimeFormat, formatLocalTime, useTranslation} from '../../localization';
 import type {ReminderSummary} from '../../native-client/types';
 import {ReminderRow} from '../reminders/ReminderRow';
 import {reminderStatus, relativeDayOf, sortByStatus} from '../reminders/reminderStatus';
@@ -141,12 +141,12 @@ export function HomeScreen() {
           return t('today.nextReminder.tomorrowAt', {time});
         case 'thisWeek':
           return t('today.nextReminder.weekdayAt', {
-            weekday: new Intl.DateTimeFormat(languageTag, {weekday: 'long'}).format(at),
+            weekday: dateTimeFormat(languageTag, {weekday: 'long'}).format(at),
             time,
           });
         case 'later':
           return t('reminders.status.dateAt', {
-            date: new Intl.DateTimeFormat(languageTag, {
+            date: dateTimeFormat(languageTag, {
               day: 'numeric',
               month: 'short',
             }).format(at),

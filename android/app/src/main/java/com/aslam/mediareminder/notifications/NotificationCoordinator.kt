@@ -72,16 +72,17 @@ class NotificationCoordinator(private val context: Context) {
         // stream instead, the same stream the system clock app uses, so it
         // plays when notifications would not.
         //
-        // This also matters as a *fallback*: `AlarmRingingService` is the
-        // primary sound source, but a foreground service started from a
-        // background broadcast can be refused by the platform (see
-        // `AlarmRingingService.ring`). When that happens the channel is all
-        // that is left, so it has to be able to ring on its own.
+        // This is the *fallback* only (DL-121). `AlarmRingingService` is the
+        // sound of an alarm; when this channel sounded as well, two alarm
+        // tones played at once and Silence could stop only the service's. A
+        // foreground service started from a background broadcast can still be
+        // refused (see `AlarmRingingService.ring`), and then this channel is
+        // all that is left, so it must be able to ring on its own.
         val alarmToneUri = RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
         systemManager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ALARM, "Reminders (alarm)", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Standard and Persistent reminders"
+            NotificationChannel(CHANNEL_ALARM_FALLBACK, "Reminders (backup alarm sound)", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Used when the alarm cannot ring by itself, and for previews"
                 enableVibration(true)
                 setBypassDnd(false)
                 setSound(
@@ -93,6 +94,23 @@ class NotificationCoordinator(private val context: Context) {
                 )
             },
         )
+        // The channel every ringing alarm uses. No sound or vibration of its
+        // own: `AlarmRingingService` provides both and Silence stops both.
+        if (systemManager.getNotificationChannel(CHANNEL_ALARM) == null) {
+            // Someone who switched the previous alarm channel off must not
+            // have it come back on under a new id.
+            val previouslyBlocked = systemManager.getNotificationChannel(CHANNEL_ALARM_FALLBACK)?.importance ==
+                NotificationManager.IMPORTANCE_NONE
+            val importance = if (previouslyBlocked) NotificationManager.IMPORTANCE_NONE else NotificationManager.IMPORTANCE_HIGH
+            systemManager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ALARM, "Reminders (alarm)", importance).apply {
+                    description = "Standard and Persistent reminders"
+                    enableVibration(false)
+                    setBypassDnd(false)
+                    setSound(null, null)
+                },
+            )
+        }
         // CATEGORY_REMINDER channel (Gentle — MR-06).
         systemManager.createNotificationChannel(
             NotificationChannel(CHANNEL_REMINDER, "Reminders (gentle)", NotificationManager.IMPORTANCE_DEFAULT).apply {
@@ -130,6 +148,8 @@ class NotificationCoordinator(private val context: Context) {
         useFullScreenIntent: Boolean,
         /** Null (DL-118) leaves the notification with only Snooze and Dismiss: nothing to open. */
         playLabel: String? = context.getString(R.string.alarm_accept),
+        /** The ringing service could not start, so the notification has to make the sound. */
+        soundFallback: Boolean = false,
     ): Notification {
         // Bug fix: this is the real due-alarm path (AlarmDispatchReceiver,
         // AlarmRingingService), but unlike postGenericDueNotification/
@@ -141,7 +161,11 @@ class NotificationCoordinator(private val context: Context) {
         // nonexistent channel on API 26+ (no exception, nothing shown). Idempotent:
         // createNotificationChannel() is a no-op once the channel exists.
         ensureChannels()
-        val channelId = if (useAlarmChannel) CHANNEL_ALARM else CHANNEL_REMINDER
+        val channelId = when {
+            !useAlarmChannel -> CHANNEL_REMINDER
+            soundFallback -> CHANNEL_ALARM_FALLBACK
+            else -> CHANNEL_ALARM
+        }
         val category = if (useAlarmChannel) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER
 
         val builder = NotificationCompat.Builder(context, channelId)
@@ -180,10 +204,11 @@ class NotificationCoordinator(private val context: Context) {
         ongoing: Boolean,
         useFullScreenIntent: Boolean = false,
         playLabel: String? = context.getString(R.string.alarm_accept),
+        soundFallback: Boolean = false,
     ) {
         postNotification(
             notificationIdFor(sessionId),
-            buildDueNotification(sessionId, reminderLabel, mediaTitle, nonce, useAlarmChannel, ongoing, useFullScreenIntent, playLabel),
+            buildDueNotification(sessionId, reminderLabel, mediaTitle, nonce, useAlarmChannel, ongoing, useFullScreenIntent, playLabel, soundFallback),
         )
     }
 
@@ -199,6 +224,11 @@ class NotificationCoordinator(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
+
+    /** Ids still in the shade, whose buttons the user can still press. Empty if the system will not say. */
+    fun activeNotificationIds(): Set<Int> = runCatching {
+        context.getSystemService(NotificationManager::class.java)?.activeNotifications?.map { it.id }?.toSet()
+    }.getOrNull().orEmpty()
 
     fun cancel(sessionId: String) {
         manager.cancel(notificationIdFor(sessionId))
@@ -237,7 +267,7 @@ class NotificationCoordinator(private val context: Context) {
      */
     fun postGenericDueNotification() {
         ensureChannels()
-        val notification = NotificationCompat.Builder(context, CHANNEL_ALARM)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ALARM_FALLBACK)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Reminder due")
             .setContentText("Unlock your device to see details.")
@@ -280,7 +310,7 @@ class NotificationCoordinator(private val context: Context) {
     fun postTestNotification(title: String, body: String, fullScreenWhenLocked: Boolean) {
         ensureChannels()
         if (!canAlert(fullScreenWhenLocked)) return
-        val channelId = if (fullScreenWhenLocked) CHANNEL_ALARM else CHANNEL_REMINDER
+        val channelId = if (fullScreenWhenLocked) CHANNEL_ALARM_FALLBACK else CHANNEL_REMINDER
         val category = if (fullScreenWhenLocked) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification)
@@ -373,13 +403,12 @@ class NotificationCoordinator(private val context: Context) {
     fun notificationIdFor(sessionId: String): Int = sessionId.hashCode() and 0x7fffffff
 
     companion object {
-        // `_v2`: a NotificationChannel's sound is immutable after creation, so an
-        // existing install would keep the old, silent-on-vibrate channel forever
-        // if the id stayed the same. Bumping it is the documented way to ship a
-        // corrected channel. The v1 id is deliberately not deleted — a user who
-        // customised it keeps that row in system settings rather than having it
-        // vanish.
-        const val CHANNEL_ALARM = "reminders_alarm_v2"
+        // A NotificationChannel's sound is immutable after creation, so a
+        // changed default needs a new id. `_v3` is silent (DL-121): the
+        // ringing service makes the sound. `_v2` sounds on the alarm stream
+        // and stays as the fallback for when that service cannot start.
+        const val CHANNEL_ALARM = "reminders_alarm_v3"
+        const val CHANNEL_ALARM_FALLBACK = "reminders_alarm_v2"
         const val CHANNEL_REMINDER = "reminders_gentle_v1"
 
         /** A single, well-known ID — at most one generic direct-boot notification exists at a time. */

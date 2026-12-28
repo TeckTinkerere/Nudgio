@@ -11,7 +11,7 @@ import {Image, Pressable, StyleSheet, View} from 'react-native';
 import {folderDestinations} from './folderDestinations';
 import type {Album} from './libraryAlbums';
 import {Button, Icon, Sheet, Text, TextField, VirtualizedList, useTheme} from '../../design-system';
-import {useTranslation} from '../../localization';
+import {compareText, useTranslation} from '../../localization';
 import {thumbnailImageSource} from '../../native-client/mediaTokens';
 
 /** Show the search field only once the list is long enough to need it. */
@@ -42,8 +42,8 @@ export function AlbumPickerSheet({visible, albums, movingAlbumIds, busy, error, 
   // Parents first, each followed by its own sub-albums.
   const ordered = albums
     .filter(album => album.parentId === null)
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .flatMap(parent => [parent, ...albums.filter(child => child.parentId === parent.id).sort((a, b) => a.name.localeCompare(b.name))])
+    .sort((a, b) => compareText(a.name, b.name))
+    .flatMap(parent => [parent, ...albums.filter(child => child.parentId === parent.id).sort((a, b) => compareText(a.name, b.name))])
     .filter(album => {
       const parent = album.parentId ? byId.get(album.parentId) : undefined;
       return `${parent?.name ?? ''} ${album.name}`.toLocaleLowerCase().includes(needle);

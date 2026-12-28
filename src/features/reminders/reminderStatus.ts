@@ -3,6 +3,7 @@
  * and the order a list of them should appear in. Pure, so the rules are
  * testable without rendering anything.
  */
+import {compareText} from '../../localization/intlCache';
 import type {ReminderSummary} from '../../native-client/types';
 
 export type ReminderStatus =
@@ -61,7 +62,7 @@ export const sortByStatus = (items: readonly ReminderSummary[], now: Date): Remi
       if (a.status.kind === 'next' && b.status.kind === 'next') {
         return a.status.at.getTime() - b.status.at.getTime();
       }
-      return a.item.label.localeCompare(b.item.label);
+      return compareText(a.item.label, b.item.label);
     })
     .map(entry => entry.item);
 

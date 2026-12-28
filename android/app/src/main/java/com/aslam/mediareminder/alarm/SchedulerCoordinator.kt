@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.room.withTransaction
 import com.aslam.mediareminder.MainActivity
 import com.aslam.mediareminder.data.PreferencesRepository
@@ -12,6 +13,7 @@ import com.aslam.mediareminder.data.db.entity.OccurrenceEntity
 import com.aslam.mediareminder.data.db.entity.ReminderEntity
 import com.aslam.mediareminder.data.db.entity.SchedulerStateEntity
 import com.aslam.mediareminder.diagnostics.NativeLogger
+import com.aslam.mediareminder.notifications.NotificationCoordinator
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
@@ -48,7 +50,6 @@ class SchedulerCoordinator(
     private val context: Context,
     private val database: MediaReminderDatabase,
 ) {
-    private val mutex = Mutex()
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     private val preferences = PreferencesRepository(context)
 
@@ -98,19 +99,12 @@ class SchedulerCoordinator(
      * alongside it. Both are cleared when the user accepts, snoozes or
      * dismisses. If nothing ever does — the process is killed mid-alarm, or
      * `startForegroundService` is refused so [AlarmRingingService] never
-     * starts at all — the pair is stranded, and that is fatal for the
-     * reminder rather than merely untidy:
-     * [OccurrenceDao.getReminderIdsWithPendingOccurrence] counts `claimed`,
-     * so [ensurePendingOccurrencesExist] skips the reminder and never
-     * computes its next occurrence, while [OccurrenceDao.getEarliestEligible]
-     * only considers `pending`, so the stranded row is never scheduled
-     * either. The reminder stops firing permanently, every reconcile logs
-     * `scheduler.cleared`, and editing the reminder's time does not recover
-     * it — [OccurrenceDao.deleteUnclaimedPendingForReminder] spares `claimed`
-     * rows on purpose, so that saving can never cancel an alarm that is
-     * genuinely ringing at that moment.
+     * starts at all — the pair is stranded. That no longer stops the next
+     * alarm (DL-121: [ensurePendingOccurrencesExist] ignores `claimed`), but
+     * the user should see it as missed, and a one-time reminder cannot be
+     * archived until it resolves.
      *
-     * Two guards keep the sweep from ever silencing a live alarm, and both
+     * Three guards keep the sweep from ever closing a live alarm, and all
      * are needed. [AlarmRingingService.isRunning] is the obvious one: nothing
      * in a service outlives its process, so while one is running it owns its
      * sessions and they are left strictly alone.
@@ -127,6 +121,14 @@ class SchedulerCoordinator(
      * stops itself at — plus a wide margin. Past that point no session can
      * legitimately still be alerting, and inside it nothing is touched.
      *
+     * The third is the notification itself: while it is still in the shade its
+     * buttons work, so the user can still answer. This matters for Gentle,
+     * which has no service and no timeout, now that opening the app
+     * reconciles too.
+     *
+     * A session from before the last boot skips the age guard: neither the
+     * service nor the notification survives a restart.
+     *
      * Stranded occurrences are resolved as `missed` rather than deleted —
      * that is what actually happened to the user, it keeps them in history
      * and in [OccurrenceDao.recentlyMissed], and it frees the reminder to
@@ -135,10 +137,12 @@ class SchedulerCoordinator(
     private suspend fun resolveAbandonedAlarms(now: Instant) {
         if (AlarmRingingService.isRunning) return
 
-        val cutoff = now.toEpochMilli() - STALE_AFTER_MILLIS
+        val bootedAt = now.toEpochMilli() - SystemClock.elapsedRealtime()
+        val cutoff = maxOf(now.toEpochMilli() - STALE_AFTER_MILLIS, bootedAt)
         val occurrenceDao = database.occurrenceDao()
         val sessionDao = database.activeAlarmSessionDao()
-        val stranded = sessionDao.getAllAlerting().filter { it.lastUpdate < cutoff }
+        val answerable = NotificationCoordinator(context).activeNotificationIds()
+        val stranded = sessionDao.getAllAlerting().filter { it.lastUpdate < cutoff && it.notificationId !in answerable }
         val claimed = occurrenceDao.getAbandonedClaimed(cutoff)
         if (stranded.isEmpty() && claimed.isEmpty()) return
 
@@ -164,7 +168,8 @@ class SchedulerCoordinator(
 
     /**
      * Step 1 (the "ensure" half): every reminder that is enabled, active and
-     * currently missing a pending/claimed occurrence gets the next one
+     * currently missing a pending base occurrence gets the next one, even
+     * while an earlier one is still ringing or was never answered (DL-121),
      * computed via [OccurrenceCalculator] and inserted. This is what makes
      * "reschedule automatically" true after an occurrence resolves, not just
      * after an explicit save — the coordinator notices the gap on its next
@@ -200,7 +205,8 @@ class SchedulerCoordinator(
 
             val activeReminderIds = activeReminders.map { it.id }
             val rulesByReminderId = scheduleRuleDao.getByReminderIds(activeReminderIds).associateBy { it.reminderId }
-            val reminderIdsWithPending = occurrenceDao.getReminderIdsWithPendingOccurrence(activeReminderIds).toSet()
+            val reminderIdsWithPending = occurrenceDao.getReminderIdsWithPendingBase(activeReminderIds).toSet()
+            val reminderIdsWithLive = occurrenceDao.getReminderIdsWithLiveOccurrence(activeReminderIds).toSet()
             val latestSkipByReminderId = occurrenceDao.getFutureSkipped(activeReminderIds, now.toEpochMilli())
                 .groupBy { it.reminderId }
                 .mapValues { (_, rows) -> Instant.ofEpochMilli(rows.maxOf { it.scheduledAt }) }
@@ -212,22 +218,29 @@ class SchedulerCoordinator(
                 val ruleEntity = rulesByReminderId[reminder.id] ?: continue
                 val rule = ScheduleRuleMapper.toDomain(ruleEntity)
                 val searchFrom = listOfNotNull(now, pausedUntil, latestSkipByReminderId[reminder.id]).max()
-                val nextInstant = OccurrenceCalculator.nextOccurrence(rule, zoneId, searchFrom)
-
-                // A one-time reminder that falls inside a pause is held, not
-                // archived: resuming early must bring it back. Once its
-                // moment has passed, the next reconcile archives it as usual.
-                if (nextInstant == null && rule is ScheduleRule.Once && rule.instant.isAfter(now)) {
-                    continue
+                val plan = NextOccurrencePlanner.plan(
+                    rule = rule,
+                    zoneId = zoneId,
+                    now = now,
+                    searchFrom = searchFrom,
+                    hasLiveOccurrence = reminder.id in reminderIdsWithLive,
+                ) { instant ->
+                    occurrenceDao.getByReminderAndKey(
+                        reminder.id,
+                        OccurrenceEntity.occurrenceKeyFor(OccurrenceEntity.KIND_BASE, instant.toEpochMilli()),
+                    ) != null
                 }
-                if (nextInstant == null) {
-                    // `once` already elapsed with nothing left to schedule.
-                    // Archiving (not deleting) preserves it for Today/history
-                    // per MR-09's retention model.
-                    reminderDao.update(
-                        reminder.copy(effectiveState = ReminderEntity.STATE_ARCHIVED, updatedAt = now.toEpochMilli()),
-                    )
-                    continue
+                val nextInstant = when (plan) {
+                    is NextOccurrencePlanner.Plan.Schedule -> plan.at
+                    NextOccurrencePlanner.Plan.Hold -> continue
+                    NextOccurrencePlanner.Plan.Archive -> {
+                        // Archiving (not deleting) preserves it for
+                        // Today/history per MR-09's retention model.
+                        reminderDao.update(
+                            reminder.copy(effectiveState = ReminderEntity.STATE_ARCHIVED, updatedAt = now.toEpochMilli()),
+                        )
+                        continue
+                    }
                 }
 
                 val occurrenceKey = OccurrenceEntity.occurrenceKeyFor(
@@ -367,6 +380,13 @@ class SchedulerCoordinator(
     }
 
     private companion object {
+        /**
+         * Shared by every instance. Receivers, the ringing service and the
+         * bridge each build their own coordinator, so a per-instance lock
+         * serialized nothing between them.
+         */
+        val mutex = Mutex()
+
         /**
          * How old an `alerting` session must be before [resolveAbandonedAlarms]
          * will treat it as stranded: [AlarmRingingService.MAX_LIFETIME_SECONDS]

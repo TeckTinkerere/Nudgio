@@ -7,6 +7,7 @@
  * one level of nesting); the UI calls them albums, because that is what
  * people already know from their phone's gallery.
  */
+import {compareText} from '../../localization/intlCache';
 import type {MediaKind, ThumbnailToken, UUID} from '../../native-client/types';
 
 export interface AlbumCover {
@@ -98,7 +99,7 @@ export const decodeLibraryAlbums = (value: unknown): LibraryAlbums | null => {
 
 /** Pinned first, then by name — the order people scan a shelf of albums. */
 export const sortAlbums = (albums: readonly Album[]): Album[] =>
-  [...albums].sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.name.localeCompare(b.name));
+  [...albums].sort((a, b) => Number(b.pinned) - Number(a.pinned) || compareText(a.name, b.name));
 
 export const topLevelAlbums = (albums: readonly Album[]): Album[] => sortAlbums(albums.filter(album => album.parentId === null));
 
